@@ -2,3 +2,6 @@
 
 # Partner-Fragebogen: Klartext und Schlüssel nie pushen
 fragebogen/_privat/
+
+# Private Analyse-Notizen zu den Original-Ncode-Bögen
+ncodeSheets/files/Ultra Pen Sheets/_ERKENNTNISSE.md
