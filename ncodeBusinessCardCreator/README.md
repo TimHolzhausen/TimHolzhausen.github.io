@@ -87,7 +87,16 @@ One dot strength (chosen in step 2) is used for the A4 sheet and for the single 
    A designed front goes into the PDF losslessly (Flate) so text and QR code
    stay sharp; an uploaded photo stays JPEG. In online mode the front can be
    downloaded as a PDF in the chosen format, too.
-11. QR codes: own encoder (byte mode, UTF-8, error correction M, versions
+11. Ncode on the front (step 1, checkbox, remembered in the browser): every
+   card also gets a code on its front, in the dot strength from step 2. The
+   front of card n carries the code of card n + 5 (mod 10), so front and back
+   of a card never share a page. There are only 10 codes, so a front code is
+   also the back code of another card. The front then goes into the PDFs as a
+   CMYK image with K = 0 (like the back design) under the 100 % K dots, both on
+   the A4 sheet and in the single front file for online shops. The fourth start
+   template "Blank" gives an empty front, e.g. for cards with dots on both
+   sides. Step 3 points home printers to the online print shop mode.
+12. QR codes: own encoder (byte mode, UTF-8, error correction M, versions
    1-20, automatic mask choice), drawn with a light quiet zone of 3 modules.
    The inspector shows version and module size and warns below 0.33 mm per
    module. Verified with OpenCV against 60 random strings and in the PDFs.

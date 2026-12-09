@@ -228,6 +228,9 @@ body[data-side="front"] .bkonly { display: none !important; }
 .xy label { font: 600 .8rem var(--font-mono); color: var(--muted); }
 .xy input[type="number"] { width: 0; flex: 1; min-width: 3.6em; }
 .callout { font-size: .86rem; margin: 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, transparent); display: grid; gap: 8px; justify-items: start; }
+.callout.info { background: color-mix(in srgb, var(--pen) 10%, transparent); }
+.check { display: flex; gap: 8px; align-items: center; font-size: .95rem; }
+.check input { width: auto; }
 .viewtabs { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
 .viewtabs button[aria-selected="true"] { border-color: var(--pen); color: var(--pen); background: color-mix(in srgb, var(--pen) 8%, transparent); }
 #backCanvas {
@@ -283,6 +286,10 @@ footer { margin-top: 80px; padding-top: 24px; border-top: 1px solid var(--rule);
         <div class="seg" role="radiogroup" aria-label="Front" data-i18n-aria="fm.q">
           <label><input type="radio" name="fmode" value="image" checked><span data-i18n="fm.image">Upload an image<small>a finished design</small></span></label>
           <label><input type="radio" name="fmode" value="design"><span data-i18n="fm.design">Design it here<small>templates, text, QR code</small></span></label>
+        </div>
+        <div class="field">
+          <label class="check"><input type="checkbox" id="fcode"> <span data-i18n="fcode.label"><b>Ncode on the front, too</b> · write on both sides</span></label>
+          <p class="tip" id="fcodeTip" hidden data-i18n="fcode.tip">Every card gets a second code on the front, with the dot strength from step 2. The front design is then printed without black (K = 0), like the design on the back, so the pen reads the code through it. Dark colours look dark brown instead of black. For blank cards: choose “Design it here” and the template “Blank”.</p>
         </div>
         <div class="stack" id="frontImage">
         <label class="drop" id="drop" for="file">
@@ -482,6 +489,10 @@ footer { margin-top: 80px; padding-top: 24px; border-top: 1px solid var(--rule);
         </div>
 
         <div id="modeHome" class="field" style="gap:16px">
+          <div class="callout info">
+            <span data-i18n="home.onlineHint"><b>Ordering from Vistaprint or another online print shop?</b> Switch to “Online print shop”: there you get every card as a single file, front and back.</span>
+            <button type="button" id="goOnline" data-i18n="home.goOnline">Switch to online print shop</button>
+          </div>
           <div class="field">
             <span class="lbl" data-i18n="layout.q">Cards per sheet</span>
             <div class="layouts" role="radiogroup" aria-label="Sheet layout" data-i18n-aria="layouts">
@@ -545,6 +556,7 @@ footer { margin-top: 80px; padding-top: 24px; border-top: 1px solid var(--rule);
             <button type="button" id="ozip" data-i18n="online.zip">All 10 backs as ZIP</button>
           </div>
           <div class="row"><button type="button" id="ofront" data-i18n="online.front" style="width:auto;flex:1">Download the front as well (PDF)</button></div>
+          <p class="note" id="ofrontNote" hidden></p>
           <div class="status" id="ostatus" role="status"></div>
           <details class="hints">
             <summary data-i18n="online.hints">Before you order</summary>
@@ -708,6 +720,10 @@ const DE_STATIC = {
   "qr.size": "Größe",
   "qr.bg": "Hintergrund",
   "online.front": "Auch die Vorderseite herunterladen (PDF)",
+  "fcode.label": "<b>Ncode auch auf der Vorderseite</b> · auf beiden Seiten schreiben",
+  "fcode.tip": "Jede Karte bekommt auf der Vorderseite einen zweiten Code, mit der Punktstärke aus Schritt 2. Die Gestaltung der Vorderseite wird dann ohne Schwarz gedruckt (K = 0), wie die Gestaltung auf der Rückseite, damit der Stift den Code darunter liest. Dunkle Farben wirken dadurch dunkelbraun statt schwarz. Für leere Karten: „Selbst gestalten“ und die Vorlage „Leer“ wählen.",
+  "home.onlineHint": "<b>Du bestellst bei Vistaprint oder einer anderen Online-Druckerei?</b> Wechsle zu „Online-Druckerei“: Dort bekommst du jede Karte als einzelne Datei, Vorder- und Rückseite.",
+  "home.goOnline": "Zur Online-Druckerei wechseln",
   "fit.q": "Wie ist dein Bild angelegt?",
   "pos.q": "Ausschnitt",
   "front.tip": "Zieh das Bild in der Vorschau, um es zu verschieben.",
@@ -926,8 +942,12 @@ function marks(g) {
 }
 
 // ---------- State ----------
-const S = { img: null, isSample: true, rot: 0, fit: "bleed", zoom: 1, panX: 0, panY: 0, strength: "light", bleed: 3, layout: "bleed9", name: "" };
+const S = { img: null, isSample: true, rot: 0, fit: "bleed", zoom: 1, panX: 0, panY: 0, strength: "light", bleed: 3, layout: "bleed9", name: "", frontCode: false };
 const $ = (id) => document.getElementById(id);
+// Ncode on the front: card i carries code (i + 5) mod 10 on its front, so front and back of a card always differ.
+// Only 10 codes exist, so a front code is also the back code of another card.
+const FCODE_KEY = "ncodecard_frontcode";
+const frontCodeIdx = (i) => (i + 5) % NCODE.codes.normal.length;
 
 // ---------- Ncode data ----------
 const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -1046,11 +1066,20 @@ function renderFront(pxPerMm) {
 
 // ---------- Preview ----------
 const cardCanvas = $("cardCanvas");
+// Dot previews for the front, or null when the front has no code. Loads them first if needed, then redraws.
+function frontDots() {
+  if (!S.frontCode) return null;
+  if (previewCache[S.strength]) return previewCache[S.strength];
+  if (!frontDots.pending) frontDots.pending = backPreviews(S.strength).finally(() => { frontDots.pending = null; refresh(false); });
+  return null;
+}
 function drawCardPreview() {
   const k = cardCanvas.width / (CARD.w + 2 * BOX);
   const g = cardCanvas.getContext("2d");
   g.clearRect(0, 0, cardCanvas.width, cardCanvas.height);
   g.drawImage(renderFront(k), 0, 0);
+  const dots = frontDots();                           // same 91 x 60 mm box as the front
+  if (dots) { g.save(); g.globalCompositeOperation = "multiply"; g.drawImage(dots[frontCodeIdx(0)], 0, 0, cardCanvas.width, cardCanvas.height); g.restore(); }
   // darken the bleed
   g.save(); g.fillStyle = "rgba(20,30,25,.45)";
   g.beginPath(); g.rect(0, 0, cardCanvas.width, cardCanvas.height);
@@ -1079,9 +1108,12 @@ function placeImage(g, k, img, map, clip) {
 function drawSheetFront() {
   const cv = $("sheetFront"), g = cv.getContext("2d"), k = cv.width / PAGE.w;
   g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
-  const card = renderFront(k * 2);
-  for (const cell of G.cells)
-    placeImage(g, k, card, imageMap(cell.t, G.rot ? 1 : 0, BOX, CARD.w + 2 * BOX, CARD.h + 2 * BOX), cell.clip);
+  const card = renderFront(k * 2), dots = frontDots();
+  for (const cell of G.cells) {
+    const map = imageMap(cell.t, G.rot ? 1 : 0, BOX, CARD.w + 2 * BOX, CARD.h + 2 * BOX);
+    placeImage(g, k, card, map, cell.clip);
+    if (dots) { g.save(); g.globalCompositeOperation = "multiply"; placeImage(g, k, dots[frontCodeIdx(cell.r * G.cols + cell.c)], map, cell.clip); g.restore(); }
+  }
   drawMarks(g, k);
 }
 let backToken = 0;
@@ -1137,8 +1169,9 @@ const FT = {
     qrInfo: (v, n, mm) => `QR version ${v} · ${n} × ${n} modules · ${mm} mm per module`,
     qrSmall: " · rather small, make it larger so phones can read it",
     tplConfirm: "Replace the current front design with this template?",
-    tplNames: ["Stage", "Classic", "Elegant"],
-    frontName: (tag) => `business-card-front-${tag}.pdf`,
+    tplNames: ["Stage", "Classic", "Elegant", "Blank"],
+    frontName: (tag, code) => `business-card-front-${code ? `ncode-${String(code).padStart(2, "0")}-` : ""}${tag}.pdf`,
+    frontCodeNote: (card, code) => `The front of card ${card} carries the code of card ${code}. Use a different number for front and back, otherwise the pen puts both sides on the same page. There are only 10 codes, so this front code is also the back code of card ${code}.`,
     frontDone: (name, w, h) => `Done: ${name} · ${w} × ${h} mm incl. bleed. Upload it as the front design, without scaling.`,
   },
   de: {
@@ -1150,8 +1183,9 @@ const FT = {
     qrInfo: (v, n, mm) => `QR-Version ${v} · ${n} × ${n} Module · ${String(mm).replace(".", ",")} mm pro Modul`,
     qrSmall: " · eher klein, mach ihn größer, damit Handys ihn sicher lesen",
     tplConfirm: "Die aktuelle Vorderseite durch diese Vorlage ersetzen?",
-    tplNames: ["Bühne", "Klassisch", "Elegant"],
-    frontName: (tag) => `visitenkarte-vorderseite-${tag}.pdf`,
+    tplNames: ["Bühne", "Klassisch", "Elegant", "Leer"],
+    frontName: (tag, code) => `visitenkarte-vorderseite-${code ? `ncode-${String(code).padStart(2, "0")}-` : ""}${tag}.pdf`,
+    frontCodeNote: (card, code) => `Die Vorderseite von Karte ${card} trägt den Code von Karte ${code}. Vorder- und Rückseite brauchen verschiedene Nummern, sonst legt der Stift beide Seiten auf dieselbe Seite. Es gibt nur 10 Codes, dieser Vorderseiten-Code ist also zugleich der Rückseiten-Code von Karte ${code}.`,
     frontDone: (name, w, h) => `Fertig: ${name} · ${String(w).replace(".", ",")} × ${String(h).replace(".", ",")} mm inkl. Beschnitt. Als Vorderseite hochladen, ohne Skalieren.`,
   },
 }[LANG];
@@ -1744,7 +1778,7 @@ async function buildPdf() {
   const canvas = renderFront(FRONT_DPI / 25.4);
   const fimg = await frontImage(canvas);
   const g = geometry(S.layout, S.bleed), b = g.b;
-  const masks = zlib[S.strength].slice(0, g.n);
+  const masks = zlib[S.strength].slice(0, S.frontCode ? zlib[S.strength].length : g.n);   // front codes may use any of the 10
   const P = ([x, y]) => [x * PT, (PAGE.h - y) * PT];
   // cm matrix: image unit square (v upwards, v = 1 is the top image row) -> page
   const cm = (map) => {
@@ -1754,9 +1788,12 @@ async function buildPdf() {
   const clipOp = (cl) => R(cl.x, cl.y, cl.w, cl.h).map(n).join(" ") + " re W n";
 
   // Front
-  let front = "";
-  for (const cell of g.cells)
-    front += `q ${clipOp(cell.clip)} ${cm(imageMap(cell.t, g.rot ? 1 : 0, BOX, CARD.w + 2 * BOX, CARD.h + 2 * BOX))} /Front Do Q\n`;
+  let front = "0 g\n";
+  for (const cell of g.cells) {
+    const map = cm(imageMap(cell.t, g.rot ? 1 : 0, BOX, CARD.w + 2 * BOX, CARD.h + 2 * BOX));   // code bitmap = same 91 x 60 mm box
+    front += `q ${clipOp(cell.clip)} ${map} /Front Do Q\n`;
+    if (S.frontCode) front += `q ${clipOp(cell.clip)} ${map} /N${frontCodeIdx(cell.r * g.cols + cell.c)} Do Q\n`;   // dots on top
+  }
   front += "q 0 G 0.3 w 0 J\n";
   for (const [x0, y0, x1, y1] of marks(g)) front += `${n(x0 * PT)} ${n((PAGE.h - y0) * PT)} m ${n(x1 * PT)} ${n((PAGE.h - y1) * PT)} l S\n`;
   front += "Q\n";
@@ -1788,13 +1825,13 @@ async function buildPdf() {
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
   obj(2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox ${media} /Resources << /XObject << /Front 8 0 R >> /Font << /Hv 7 0 R >> >> /Contents 5 0 R >>`);
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox ${media} /Resources << /XObject << /Front 8 0 R${S.frontCode ? " " + nx : ""} >> /Font << /Hv 7 0 R >> >> /Contents 5 0 R >>`);
   const ovNum = 9 + masks.length;
   obj(4, `<< /Type /Page /Parent 2 0 R /MediaBox ${media} /Resources << /XObject << ${nx}${ov ? ` /O ${ovNum} 0 R` : ""} >> >> /Contents 6 0 R >>`);
   sobj(5, "", latin1(front));
   sobj(6, "", latin1(back));
   obj(7, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  sobj(8, `/Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${fimg.filter}`, fimg.data);
+  sobj(8, `/Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace ${fimg.cs} /BitsPerComponent 8 /Filter ${fimg.filter}`, fimg.data);
   masks.forEach((m, i) => sobj(9 + i, `/Type /XObject /Subtype /Image /Width ${NW} /Height ${NH} /ImageMask true /BitsPerComponent 1 /Decode [1 0] /Interpolate false /Filter /FlateDecode`, m));
   if (ov) { sobj(ovNum, bdImgDict(ov, ovNum + 1), ov.data); sobj(ovNum + 1, bdMaskDict(ov), ov.alpha); }
   const count = 9 + masks.length + (ov ? 2 : 0);
@@ -1806,11 +1843,19 @@ async function buildPdf() {
 }
 
 // Front image for the PDF: a designed front goes in losslessly (sharp text and QR code), a photo as JPEG
-async function frontImage(canvas, lossless = S.frontMode === "design") {
-  if (!lossless) return { filter: "/DCTDecode", data: new Uint8Array(await (await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93))).arrayBuffer()) };
-  const d = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data, rgb = new Uint8Array(canvas.width * canvas.height * 3);
-  for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; }
-  return { filter: "/FlateDecode", data: await deflate(rgb) };
+// With Ncode on the front it goes in as CMYK with K = 0 (C = 1 - R, M = 1 - G, Y = 1 - B), like the back design,
+// so the pen reads the code through it.
+async function frontImage(canvas, lossless = S.frontMode === "design", cmyk = S.frontCode) {
+  const d = () => canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+  if (cmyk) {
+    const px = d(), out = new Uint8Array(canvas.width * canvas.height * 4);
+    for (let i = 0; i < px.length; i += 4) { out[i] = 255 - px[i]; out[i + 1] = 255 - px[i + 1]; out[i + 2] = 255 - px[i + 2]; }   // K stays 0
+    return { filter: "/FlateDecode", cs: "/DeviceCMYK", data: await deflate(out) };
+  }
+  if (!lossless) return { filter: "/DCTDecode", cs: "/DeviceRGB", data: new Uint8Array(await (await new Promise((res) => canvas.toBlob(res, "image/jpeg", 0.93))).arrayBuffer()) };
+  const px = d(), rgb = new Uint8Array(canvas.width * canvas.height * 3);
+  for (let i = 0, j = 0; i < px.length; i += 4, j += 3) { rgb[j] = px[i]; rgb[j + 1] = px[i + 1]; rgb[j + 2] = px[i + 2]; }
+  return { filter: "/FlateDecode", cs: "/DeviceRGB", data: await deflate(rgb) };
 }
 
 // ---------- UI ----------
@@ -1846,6 +1891,7 @@ $("bleed").addEventListener("change", (e) => { S.bleed = +e.target.value; refres
 document.querySelectorAll('input[name="layout"]').forEach((el) => el.addEventListener("change", () => { S.layout = el.value; refresh(); }));
 document.querySelectorAll('input[name="strength"]').forEach((el) => el.addEventListener("change", () => {
   S.strength = el.value; $("backLabel").textContent = "Ncode " + NAMES[S.strength]; drawSheetBack();
+  if (S.frontCode) refresh(false);
 }));
 
 // drag the image in the card preview
@@ -2377,6 +2423,7 @@ const TEMPLATES = [
     { type: "text", text: TPL_TEXT.line, font: "sans", size: 6, bold: false, color: "#2a2418", align: "left", x: -35, y: 14.7, opacity: 1 },
     { type: "qr", text: TPL_TEXT.url, w: 10, x: 31, y: 14.6, color: "#2a2418", bgc: "#ffffff", opacity: 1 },
   ] },
+  { bg: null, header: null, items: [] },             // blank: e.g. cards with the code on both sides
 ];
 async function tplBg(id) {
   if (!id) return null;
@@ -2413,7 +2460,7 @@ function setFrontMode(mode, save = true) {
   $("frontImage").hidden = design; $("frontDesign").hidden = !design;
   document.querySelector(`input[name="fmode"][value="${mode}"]`).checked = true;
   $("cardDims").textContent = design ? FT.cardDims : CARDDIMS_TXT;
-  if (design && !FRONT.items.length && !FRONT.bg && !FRONT.header) applyTemplate(0, false);
+  if (design && save && !FRONT.items.length && !FRONT.bg && !FRONT.header) applyTemplate(0, false);   // not on load: keeps a saved blank front
   if (save) try { localStorage.setItem(FMODE_KEY, mode); } catch { /* private mode */ }
   if (!document.querySelector('[data-panel="1"]').hidden) useSide(design ? "front" : "back");
   refresh(false);
@@ -2421,7 +2468,8 @@ function setFrontMode(mode, save = true) {
 document.querySelectorAll('input[name="fmode"]').forEach((el) => el.addEventListener("change", () => setFrontMode(el.value)));
 
 // ---------- Front file for online print shops ----------
-async function frontPdf(F) {
+// code: index of the Ncode bitmap printed on top (100 % K, placed like on the single backs), or null
+async function frontPdf(F, code = null) {
   if (S.frontMode === "design") await bdFontsReady(FRONT);
   const c = document.createElement("canvas"); c.width = F.W; c.height = F.H;
   const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, F.W, F.H);
@@ -2431,8 +2479,9 @@ async function frontPdf(F) {
     const src = renderFront(FRONT_DPI / 25.4), bw = CARD.w + 2 * BOX, bh = CARD.h + 2 * BOX, s = Math.max(F.w / bw, F.h / bh);
     g.drawImage(src, (F.w - bw * s) / 2, (F.h - bh * s) / 2, bw * s, bh * s);
   }
-  const img = await frontImage(c);
-  const Wpt = F.w * PT, Hpt = F.h * PT, b = F.bleed * PT;
+  const img = await frontImage(c, undefined, code != null);
+  const Wpt = F.w * PT, Hpt = F.h * PT, b = F.bleed * PT, k = 72 / NCODE.dpi;
+  const dots = code == null ? "" : `q 0 0 0 1 k ${n(NW * k)} 0 0 ${n(NH * k)} ${n(-F.offX * k)} ${n(Hpt + F.offY * k - NH * k)} cm /N Do Q\n`;
   const parts = [], offs = [];
   let len = 0;
   const push = (u) => { if (typeof u === "string") u = latin1(u); parts.push(u); len += u.length; };
@@ -2442,24 +2491,42 @@ async function frontPdf(F) {
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
   obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox ${box(0, 0, Wpt, Hpt)} /BleedBox ${box(0, 0, Wpt, Hpt)} /TrimBox ${box(b, b, Wpt - b, Hpt - b)} /Resources << /XObject << /F 5 0 R >> >> /Contents 4 0 R >>`);
-  sobj(4, "", latin1(`q ${n(Wpt)} 0 0 ${n(Hpt)} 0 0 cm /F Do Q\n`));
-  sobj(5, `/Type /XObject /Subtype /Image /Width ${F.W} /Height ${F.H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${img.filter}`, img.data);
-  const xref = len;
-  let xr = "xref\n0 6\n0000000000 65535 f \n";
-  for (let j = 1; j < 6; j++) xr += String(offs[j]).padStart(10, "0") + " 00000 n \n";
-  push(xr + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox ${box(0, 0, Wpt, Hpt)} /BleedBox ${box(0, 0, Wpt, Hpt)} /TrimBox ${box(b, b, Wpt - b, Hpt - b)} /Resources << /XObject << /F 5 0 R${dots ? " /N 6 0 R" : ""} >> >> /Contents 4 0 R >>`);
+  sobj(4, "", latin1(`q ${n(Wpt)} 0 0 ${n(Hpt)} 0 0 cm /F Do Q\n` + dots));
+  sobj(5, `/Type /XObject /Subtype /Image /Width ${F.W} /Height ${F.H} /ColorSpace ${img.cs} /BitsPerComponent 8 /Filter ${img.filter}`, img.data);
+  if (dots) sobj(6, `/Type /XObject /Subtype /Image /Width ${NW} /Height ${NH} /ImageMask true /BitsPerComponent 1 /Decode [1 0] /Interpolate false /Filter /FlateDecode`, zlib[oStrength()][code]);
+  const xref = len, size = dots ? 7 : 6;
+  let xr = `xref\n0 ${size}\n0000000000 65535 f \n`;
+  for (let j = 1; j < size; j++) xr += String(offs[j]).padStart(10, "0") + " 00000 n \n";
+  push(xr + `trailer\n<< /Size ${size} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts, { type: "application/pdf" });
 }
 $("ofront").addEventListener("click", async () => {
   const btn = $("ofront"), st = $("ostatus");
   btn.disabled = true; st.classList.remove("err"); st.textContent = T.oCreating;
   try {
-    const F = onlineFormat(), name = FT.frontName(F.tag);
-    saveBlob(await frontPdf(F), name);
+    const F = onlineFormat(), code = S.frontCode ? frontCodeIdx(+$("ocard").value) : null;
+    const name = FT.frontName(F.tag, code == null ? 0 : code + 1);
+    saveBlob(await frontPdf(F, code), name);
     st.textContent = FT.frontDone(name, F.w, F.h);
   } catch (e) { console.error(e); st.textContent = T.failed(e.message); st.classList.add("err"); }
   btn.disabled = false;
+});
+const updateFrontNote = () => {
+  const note = $("ofrontNote"), i = +$("ocard").value;
+  note.hidden = !S.frontCode;
+  if (S.frontCode) note.textContent = FT.frontCodeNote(i + 1, frontCodeIdx(i) + 1);
+};
+$("ocard").addEventListener("change", updateFrontNote);
+function setFrontCode(on, save = true) {
+  S.frontCode = on; $("fcode").checked = on; $("fcodeTip").hidden = !on;
+  if (save) try { localStorage.setItem(FCODE_KEY, on ? "1" : "0"); } catch { /* private mode */ }
+  updateFrontNote(); refresh(false);
+}
+$("fcode").addEventListener("change", (e) => setFrontCode(e.target.checked));
+$("goOnline").addEventListener("click", () => {
+  const r = document.querySelector('input[name="mode"][value="online"]');
+  r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); r.focus();
 });
 
 // ---------- Header band picker ----------
@@ -2524,6 +2591,7 @@ if (BACK.bg && !BACK.bg.img) loadPresetImage(BACK.bg.id).then((img) => { if (BAC
 if (FRONT.bg && !FRONT.bg.img && !FRONT.bg.color) loadPresetImage(FRONT.bg.id).then((img) => { if (FRONT.bg && !FRONT.bg.img) { FRONT.bg.img = img; refresh(false); } }).catch(() => { FRONT.bg = null; });
 tplRender();
 try { if (localStorage.getItem(FMODE_KEY) === "design") setFrontMode("design", false); } catch { /* private mode */ }
+try { if (localStorage.getItem(FCODE_KEY) === "1") setFrontCode(true, false); } catch { /* private mode */ }
 
 // Start
 S.img = sampleImage();
