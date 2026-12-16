@@ -4,6 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hybrid-Karten</title>
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -23,8 +26,8 @@
     <div class="controls">
       <section class="s-words">
         <div class="segmented" role="radiogroup" data-i18n-label="modeLabel">
-          <label><input type="radio" name="mode" value="dual"><span data-i18n="modeDual"></span></label>
           <label><input type="radio" name="mode" value="monkey"><span data-i18n="modeMonkey"></span></label>
+          <label><input type="radio" name="mode" value="dual"><span data-i18n="modeDual"></span></label>
         </div>
         <p class="help" id="modeHelp"></p>
 
@@ -40,6 +43,8 @@
           </div>
         </div>
         <label class="check only-monkey"><input type="checkbox" id="autoNear"><span data-i18n="scramble"></span></label>
+        <label class="check"><input type="checkbox" id="twoLines" aria-describedby="twoLinesHelp"><span data-i18n="twoLines"></span></label>
+        <p class="help indent" id="twoLinesHelp" data-i18n="twoLinesHelp"></p>
         <div class="only-dual" id="fits">
           <p class="help" id="fitsLabel"></p>
           <div class="chips" id="fitsChips"></div>
@@ -109,6 +114,10 @@
         </div>
         <ul id="savedList"></ul>
         <p class="help" id="savedEmpty" data-i18n="empty"></p>
+        <div id="savedPrint">
+          <button type="button" class="wide" data-export="saved" data-i18n="savedPdf"></button>
+          <p class="help" data-i18n="savedPdfHelp"></p>
+        </div>
         <details>
           <summary data-i18n="transfer"></summary>
           <textarea id="presetText" rows="4" spellcheck="false" data-i18n-label="transfer"></textarea>

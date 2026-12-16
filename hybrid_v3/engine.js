@@ -32,8 +32,6 @@ window.HybridEngine = (() => {
     return c;
   }
 
-  const settings = p => (p.mode === "dual" ? p.dual : p.monkey);
-
   const measureCtx = makeCanvas(8, 8).getContext("2d");
 
   // ---------- Weichzeichnung: drei Box-Durchgänge ≈ Gauß ----------
@@ -93,38 +91,103 @@ window.HybridEngine = (() => {
     return p.mode === "dual" && p.dual.uppercase ? s.toLocaleUpperCase() : s;
   }
 
-  // Schriftgröße und Breitenausgleich bestimmen
-  function layout(p) {
-    const far = prepareText(p.farText, p);
-    const near = prepareText(p.nearText, p);
-    const wf = far ? widthPerPx(far, settings(p).font) : 0;
-    const wn = near ? widthPerPx(near, settings(p).font) : 0;
-    const widest = Math.max(wf, wn, 0.01);
-
-    if (p.mode !== "dual") {
-      // Version-2-Größe beibehalten, aber lange Wörter nicht über den Rand laufen lassen
-      return { far, near, fontSize: Math.min(p.monkey.fontSize, (CARD_W - 80) / widest), sxFar: 1, sxNear: 1, lengthRatio: 1 };
+  // Mögliche Zeilenumbrüche: an Leerzeichen und nach Bindestrichen
+  function splits(text) {
+    const result = [];
+    for (const m of text.matchAll(/\s+|-(?=\S)/g)) {
+      const end = m.index + (m[0] === "-" ? 1 : 0);
+      const first = text.slice(0, end).trim();
+      const second = text.slice(m.index + m[0].length).trim();
+      if (first && second) result.push([first, second]);
     }
-    const fontSize = Math.min(MAX_FONT, MAX_TEXT_W / widest) * p.dual.size / 100;
-    const stretch = w => (w ? clamp(widest / w, 1, 1.35) : 1);
+    return result;
+  }
+
+  const widest = (lines, font) => Math.max(...lines.map(l => widthPerPx(l, font)), 0.01);
+
+  // Umbruch mit den gleichmäßigsten Zeilen, sonst null
+  function bestSplit(text, font) {
+    return splits(text).sort((x, y) => widest(x, font) - widest(y, font))[0] || null;
+  }
+
+  // Zeilen + Schriftgröße + Streckung je Zeile (kurze Zeilen werden bis 35 % verbreitert)
+  function block(lines, size, font, refWidth = widest(lines, font)) {
     return {
-      far, near, fontSize,
-      sxFar: stretch(wf),
-      sxNear: stretch(wn),
-      lengthRatio: wf && wn ? Math.min(wf, wn) / widest : 1
+      lines,
+      size,
+      stretch: lines.map(l => clamp(refWidth / (widthPerPx(l, font) || refWidth), 1, 1.35))
     };
   }
 
-  // Textmaske 0…1
-  function textMask(text, fontSize, sx, font, w, h, dy) {
+  // Zweizeilig nur, wenn die Schrift dadurch spürbar größer wird
+  const TWO_LINE_GAIN = 1.15;
+
+  function layoutDual(p, far, near) {
+    const { font, size } = p.dual;
+    const fit = lines => Math.min(MAX_FONT, MAX_TEXT_W / widest(lines, font));
+    const options = (text) => {
+      const two = p.twoLines ? bestSplit(text, font) : null;
+      return two ? [[text], two] : [[text]];
+    };
+    let best = null;
+    for (const f of options(far)) {
+      for (const n of options(near)) {
+        // Bei gleicher Zeilenzahl gleiche Schriftgröße, damit die Wörter sich überdecken
+        const common = f.length === n.length ? Math.min(fit(f), fit(n)) : 0;
+        const sizes = [common || fit(f), common || fit(n)];
+        const score = Math.min(...sizes);
+        if (!best || score > best.score * TWO_LINE_GAIN) best = { f, n, sizes, score, common };
+      }
+    }
+    const { f, n, sizes, common } = best;
+    const ref = common ? Math.max(widest(f, font), widest(n, font)) : undefined;
+    const wf = widest(f, font) * sizes[0];
+    const wn = widest(n, font) * sizes[1];
+    return {
+      far: block(f, sizes[0] * size / 100, font, ref),
+      near: block(n, sizes[1] * size / 100, font, ref),
+      lengthRatio: far && near ? Math.min(wf, wn) / Math.max(wf, wn) : 1
+    };
+  }
+
+  function layoutMonkey(p, far, near) {
+    const { font, fontSize } = p.monkey;
+    const fit = (f, n) => Math.min(fontSize, (CARD_W - 80) / Math.max(widest(f, font), widest(n, font)));
+    let lines = [[far], [near]];
+    // Version-2-Größe beibehalten; umbrechen nur, wenn der Text sonst verkleinert werden müsste
+    if (p.twoLines && fit(...lines) < fontSize) {
+      const two = [bestSplit(far, font), bestSplit(near, font)];
+      if (two[0] && (two[1] || !near) && fit(two[0], two[1] || [near]) > fit(...lines) * TWO_LINE_GAIN) {
+        lines = [two[0], two[1] || [near]];
+      }
+    }
+    const size = fit(...lines);
+    const plain = l => ({ lines: l, size, stretch: l.map(() => 1) });
+    return { far: plain(lines[0]), near: plain(lines[1]), lengthRatio: 1 };
+  }
+
+  // Zeilen, Schriftgrößen und Breitenausgleich für beide Wörter
+  function layout(p) {
+    const far = prepareText(p.farText, p);
+    const near = prepareText(p.nearText, p);
+    const L = p.mode === "dual" ? layoutDual(p, far, near) : layoutMonkey(p, far, near);
+    return { ...L, complete: Boolean(far && near) };
+  }
+
+  // Textmaske 0…1; shift = optischer Ausgleich nach unten, Anteil der Schriftgröße
+  function textMask(blk, font, w, h, shift, upper) {
     const c = makeCanvas(w, h);
     const x = c.getContext("2d", { willReadFrequently: true });
     const s = w / CARD_W;
-    x.setTransform(s * sx, 0, 0, s, w / 2, h / 2 + dy * s);
-    x.font = fontCss(fontSize, font);
+    const lineHeight = blk.size * (upper ? 0.92 : 1.08);
+    x.font = fontCss(blk.size, font);
     x.textAlign = "center";
     x.textBaseline = "middle";
-    x.fillText(text, 0, 0);
+    blk.lines.forEach((line, i) => {
+      const dy = blk.size * shift + (i - (blk.lines.length - 1) / 2) * lineHeight;
+      x.setTransform(s * blk.stretch[i], 0, 0, s, w / 2, h / 2 + dy * s);
+      x.fillText(line, 0, 0);
+    });
     const d = x.getImageData(0, 0, w, h).data;
     const out = new Float32Array(w * h);
     for (let i = 0; i < out.length; i++) out[i] = d[i * 4 + 3] / 255;
@@ -136,13 +199,12 @@ window.HybridEngine = (() => {
   function dualLayers(p, w, h) {
     const L = layout(p);
     const s = w / CARD_W;
-    const fs = L.fontSize;
-    const dy = fs * 0.06;
-    const farMask = textMask(L.far, fs, L.sxFar, settings(p).font, w, h, dy);
-    const nearMask = textMask(L.near, fs, L.sxNear, settings(p).font, w, h, dy);
+    const { font, uppercase } = p.dual;
+    const farMask = textMask(L.far, font, w, h, 0.06, uppercase);
+    const nearMask = textMask(L.near, font, w, h, 0.06, uppercase);
 
-    const far = blur(farMask, w, h, fs * p.dual.farBlur / 1000 * s);
-    const low = blur(nearMask, w, h, fs * p.dual.nearWidth / 1000 * s);
+    const far = blur(farMask, w, h, L.far.size * p.dual.farBlur / 1000 * s);
+    const low = blur(nearMask, w, h, L.near.size * p.dual.nearWidth / 1000 * s);
     const near = new Float32Array(far.length);
     for (let i = 0; i < near.length; i++) near[i] = nearMask[i] - low[i];
 
@@ -150,7 +212,7 @@ window.HybridEngine = (() => {
     // Helligkeitsreserve für die hellen Kanten
     const union = new Float32Array(far.length);
     for (let i = 0; i < union.length; i++) union[i] = Math.max(farMask[i], nearMask[i]);
-    const veil = blur(union, w, h, fs * 0.2 * s);
+    const veil = blur(union, w, h, Math.max(L.far.size, L.near.size) * 0.2 * s);
     for (let i = 0; i < veil.length; i++) veil[i] = Math.min(1, veil[i] * 2.2);
 
     return { L, far, near, veil };
@@ -209,11 +271,9 @@ window.HybridEngine = (() => {
   function monkeyLayers(p, w, h) {
     const L = layout(p);
     const s = w / CARD_W;
-    const fs = L.fontSize;
-    const dy = fs * 0.08;
     const halo = p.monkey.farHalo / 100;
     const base = p.monkey.farBlur * s;
-    const farMask = textMask(L.far, fs, 1, settings(p).font, w, h, dy);
+    const farMask = textMask(L.far, p.monkey.font, w, h, 0.08, false);
     const f1 = blur(farMask, w, h, base * 2);
     const f2 = blur(farMask, w, h, base * 1.1);
     const f3 = blur(farMask, w, h, base * 0.6);
@@ -223,7 +283,7 @@ window.HybridEngine = (() => {
                    (1 - f2[i] * (0.35 + 0.25 * halo)) *
                    (1 - f3[i] * (0.5 + 0.3 * halo));
     }
-    const nearMask = textMask(L.near, fs, 1, settings(p).font, w, h, dy);
+    const nearMask = textMask(L.near, p.monkey.font, w, h, 0.08, false);
     const low = blur(nearMask, w, h, 4 * s);
     const fillMask = blur(nearMask, w, h, 1.5 * s);
     const edge = new Float32Array(far.length);
@@ -291,7 +351,7 @@ window.HybridEngine = (() => {
       farOnly[i] = VEIL_TONE - without;
       nearOnly[i] = without - clamp(dualTone(layers, p, i), 0, 1);
     }
-    return { farOnly, nearOnly, wide: layers.L.fontSize * 0.22 * EVAL_W / CARD_W };
+    return { farOnly, nearOnly, wide: layers.L.far.size * 0.22 * EVAL_W / CARD_W };
   }
 
   function ratioAt(c, d) {
@@ -303,13 +363,13 @@ window.HybridEngine = (() => {
 
   // Buchstaben sollten etwa doppelt so hoch sein wie die Sehschärfegrenze (5 Bogenminuten)
   function readableTo(L) {
-    return 0.7 * L.fontSize * MM_PER_PX / 2.9;
+    return 0.7 * L.far.size * MM_PER_PX / 2.9;
   }
 
   function evaluate(p) {
     const L = layout(p);
     const result = { L, readableTo: readableTo(L), nearEnd: 0, farStart: Infinity };
-    if (p.mode !== "dual" || !L.far || !L.near) return result;
+    if (p.mode !== "dual" || !L.complete) return result;
     const c = components(p, dualLayers(p, EVAL_W, EVAL_H));
     const ratios = DISTANCES.map(d => ({ d, r: ratioAt(c, d) }));
     result.nearEnd = crossing(ratios, NEAR_DOMINATES);
@@ -323,8 +383,7 @@ window.HybridEngine = (() => {
   const NEAR_WIDTH_MAX = 40;
 
   function tuneNearWidth(p, firstRow) {
-    const L = layout(p);
-    if (!L.far || !L.near) return p.dual.nearWidth;
+    if (!layout(p).complete) return p.dual.nearWidth;
     let lo = NEAR_WIDTH_MIN;
     let hi = NEAR_WIDTH_MAX;
     for (let i = 0; i < 6; i++) {

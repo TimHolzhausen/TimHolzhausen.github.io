@@ -32,13 +32,14 @@ const SLIDERS = {
 };
 
 const DEFAULTS = {
-  mode: "dual",
-  nearText: "Essen",
-  farText: "Pupsen",
+  mode: "monkey",
+  nearText: "",                              // wird aus dem Publikumswort erzeugt
+  farText: "Zauberstab",
   autoNear: true,
   background: "background_print.jpg",
   firstRow: 4,
   autoTune: true,
+  twoLines: true,
   second: "far",
   dual: { font: "bold", uppercase: true, size: 100, farBlur: 60, farStrength: 65, nearWidth: 20, nearStrength: 75 },
   monkey: { font: "typewriter", fontSize: 230, farBlur: 15, farHalo: 60, nearStrength: 40, nearOpacity: 60, nearFill: 40 }
@@ -78,7 +79,7 @@ function normalize(raw) {
 
   s.mode = raw.mode === "monkey" ? "monkey" : "dual";
   for (const k of ["nearText", "farText"]) if (typeof raw[k] === "string") s[k] = raw[k].slice(0, 40);
-  for (const k of ["autoNear", "autoTune"]) if (typeof raw[k] === "boolean") s[k] = raw[k];
+  for (const k of ["autoNear", "autoTune", "twoLines"]) if (typeof raw[k] === "boolean") s[k] = raw[k];
   if (BACKGROUNDS.includes(raw.background)) s.background = raw.background;
   if (["far", "near", "same"].includes(raw.second)) s.second = raw.second;
   if (Number.isFinite(raw.firstRow)) s.firstRow = E.clamp(raw.firstRow, 1.5, 10);
@@ -96,8 +97,8 @@ function normalize(raw) {
 
 // Für Links und Text nur das mitgeben, was der gewählte Effekt braucht – hält den QR-Code klein.
 function exportState() {
-  const { mode, nearText, farText, background } = state;
-  const base = { mode, nearText, farText, background, [mode]: state[mode] };
+  const { mode, nearText, farText, background, twoLines } = state;
+  const base = { mode, nearText, farText, background, twoLines, [mode]: state[mode] };
   return mode === "dual"
     ? { ...base, firstRow: state.firstRow, autoTune: state.autoTune }
     : { ...base, autoNear: state.autoNear };
@@ -246,6 +247,7 @@ function showVerdict(r) {
     if (r.farStart === Infinity) list.push(["warn", t("warnNever")]);
     else if (r.farStart > row + 0.3) list.push(["warn", t("warnClose", { a: fmt(r.farStart) })]);
     if (r.nearEnd < 0.6) list.push(["warn", t("warnNear")]);
+    if (r.L.far.lines.length !== r.L.near.lines.length) list.push(["warn", t("warnLines")]);
     if (r.L.lengthRatio < 0.7) list.push(["warn", t("warnLength")]);
     if (r.readableTo < row + 2) list.push(["warn", t("warnSmall", { r: reach })]);
     if (!list.length) {
@@ -391,6 +393,7 @@ function syncAll() {
   $("uppercase").checked = state.dual.uppercase;
   $("font").value = state[state.mode].font;
   $("second").value = state.second;
+  $("twoLines").checked = state.twoLines;
   setAutoNear(state.autoNear);
   setAutoTune(state.autoTune);
   for (const b of $("backgrounds").children) b.setAttribute("aria-pressed", b.dataset.file === state.background);
@@ -406,17 +409,21 @@ function applyState(next) {
   update();
 }
 
-function loadBackground() {
+function fetchImage(file) {
+  return new Promise(done => {
+    const img = new Image();
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    img.src = file;
+  });
+}
+
+async function loadBackground() {
   const file = state.background;
-  const img = new Image();
-  const finish = result => {
-    if (file !== state.background) return;   // inzwischen anderes Motiv gewählt
-    bgImage = result;
-    update();
-  };
-  img.onload = () => finish(img);
-  img.onerror = () => finish(null);
-  img.src = file;
+  const img = await fetchImage(file);
+  if (file !== state.background) return;     // inzwischen anderes Motiv gewählt
+  bgImage = img;
+  update();
 }
 
 function setLanguage(next) {
@@ -459,6 +466,7 @@ function savedCards() {
 function showSaved() {
   const list = savedCards();
   $("savedEmpty").hidden = list.length > 0;
+  $("savedPrint").hidden = !list.length;
   $("savedList").replaceChildren(...list.map((item, i) => {
     const open = el("button", { type: "button", className: "open", onclick: () => applyState(normalize(item)) });
     open.append(
@@ -506,9 +514,15 @@ async function shareLink() {
 const A4_W = 2480;
 const A4_H = 3508;
 
-function fullCard(p) {
+function fullCard(p, bg = bgImage) {
   const c = E.makeCanvas(E.CARD_W, E.CARD_H);
-  E.render(c.getContext("2d"), c.width, c.height, p, bgImage);
+  E.render(c.getContext("2d"), c.width, c.height, p, bg);
+  return c;
+}
+
+function cardBack(bg = bgImage) {
+  const c = E.makeCanvas(E.CARD_W, E.CARD_H);
+  E.drawBackground(c.getContext("2d"), c.width, c.height, bg);
   return c;
 }
 
@@ -518,7 +532,7 @@ function a4Sheet(top, bottom) {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, A4_W, A4_H);
   ctx.drawImage(top, 0, 0);
-  ctx.drawImage(bottom, 0, A4_H - E.CARD_H);
+  if (bottom) ctx.drawImage(bottom, 0, A4_H - E.CARD_H);
   return c;
 }
 
@@ -549,14 +563,36 @@ function downloadPng(canvas, name) {
 
 const newPdf = () => new window.jspdf.jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
+function addSheet(pdf, sheet) {
+  pdf.addImage(sheet.toDataURL("image/jpeg", 0.97), "JPEG", 0, 0, 210, 297);
+}
+
 function exportPdf() {
-  const back = E.makeCanvas(E.CARD_W, E.CARD_H);
-  E.drawBackground(back.getContext("2d"), back.width, back.height, bgImage);
+  const back = cardBack();
   const pdf = newPdf();
-  pdf.addImage(frontSheet().toDataURL("image/jpeg", 0.97), "JPEG", 0, 0, 210, 297);
+  addSheet(pdf, frontSheet());
   pdf.addPage();
-  pdf.addImage(a4Sheet(back, back).toDataURL("image/jpeg", 0.95), "JPEG", 0, 0, 210, 297);
+  addSheet(pdf, a4Sheet(back, back));
   pdf.save(fileName("Hybrid", ".pdf"));
+}
+
+// Alle gemerkten Karten: je Blatt zwei Karten, danach die Seite mit ihren Rückseiten
+async function exportSaved() {
+  const cards = savedCards().map(normalize);
+  const images = new Map();
+  for (const { background } of cards) {
+    if (!images.has(background)) images.set(background, await fetchImage(background));
+  }
+  const pdf = newPdf();
+  for (let i = 0; i < cards.length; i += 2) {
+    const pair = cards.slice(i, i + 2);
+    if (i) pdf.addPage();
+    addSheet(pdf, a4Sheet(...pair.map(c => fullCard(c, images.get(c.background)))));
+    pdf.addPage();
+    addSheet(pdf, a4Sheet(...pair.map(c => cardBack(images.get(c.background)))));
+    await new Promise(r => setTimeout(r));   // Browser zwischen den Blättern reagieren lassen
+  }
+  pdf.save(`Hybrid-${cards.length}.pdf`);
 }
 
 function qrImage(text) {
@@ -601,6 +637,7 @@ function exportTest() {
 const EXPORTS = {
   pdf: exportPdf,
   test: exportTest,
+  saved: exportSaved,
   png: () => downloadPng(fullCard(state), fileName("Hybrid", ".png")),
   a4png: () => downloadPng(frontSheet(), fileName("Hybrid-A4", ".png"))
 };
@@ -636,8 +673,12 @@ function setMode(mode) {
   const wasScrambled = state.mode === "monkey" && state.autoNear;
   state.mode = mode;
   if (mode === "dual" && wasScrambled) {      // Buchstabensalat ist kein sinnvolles Bühnenwort
-    const match = ideaPairs().find(([, f]) => same(f, state.farText));
-    state.nearText = match ? match[0] : "";
+    if (same(state.farText, DEFAULTS.farText)) {
+      [state.nearText, state.farText] = ideaPairs()[0];   // noch nichts eingegeben: Beispielpaar zeigen
+    } else {
+      const match = ideaPairs().find(([, f]) => same(f, state.farText));
+      state.nearText = match ? match[0] : "";
+    }
   }
   syncAll();
   update();
@@ -664,6 +705,8 @@ function bind() {
     setWords(state.farText, state.nearText);
   });
   $("autoNear").addEventListener("change", e => { state.autoNear = e.target.checked; update(); });
+
+  $("twoLines").addEventListener("change", e => { state.twoLines = e.target.checked; update(); });
 
   $("firstRow").addEventListener("input", e => setFirstRow(+e.target.value));
   for (const b of $("rooms").children) b.addEventListener("click", () => setFirstRow(+b.dataset.row));
