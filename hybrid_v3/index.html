@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hybrid-Karten</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1 data-i18n="title">Hybrid-Karten</h1>
+    <label class="lang"><span class="sr" data-i18n="lang">Sprache</span>
+      <select id="langSelect">
+        <option value="de">Deutsch</option>
+        <option value="en">English</option>
+        <option value="fr">Français</option>
+        <option value="es">Español</option>
+      </select>
+    </label>
+  </header>
+
+  <main>
+    <div class="controls">
+      <section class="s-words">
+        <div class="segmented" role="radiogroup" data-i18n-label="modeLabel">
+          <label><input type="radio" name="mode" value="dual"><span data-i18n="modeDual"></span></label>
+          <label><input type="radio" name="mode" value="monkey"><span data-i18n="modeMonkey"></span></label>
+        </div>
+        <p class="help" id="modeHelp"></p>
+
+        <div class="words">
+          <div class="word near">
+            <label for="nearText" data-i18n="near"></label>
+            <input type="text" id="nearText" maxlength="40" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="button" id="swapBtn" class="swap" data-i18n-label="swap">⇅</button>
+          <div class="word far">
+            <label for="farText" data-i18n="far"></label>
+            <input type="text" id="farText" maxlength="40" autocomplete="off" spellcheck="false">
+          </div>
+        </div>
+        <label class="check only-monkey"><input type="checkbox" id="autoNear"><span data-i18n="scramble"></span></label>
+        <div class="only-dual" id="fits">
+          <p class="help" id="fitsLabel"></p>
+          <div class="chips" id="fitsChips"></div>
+        </div>
+      </section>
+
+      <section class="s-look">
+        <div class="only-dual room">
+          <h2 id="roomTitle" data-i18n="room"></h2>
+          <div class="segmented" id="rooms">
+            <button type="button" data-row="2"><span data-i18n="roomLiving"></span><small>2 m</small></button>
+            <button type="button" data-row="4"><span data-i18n="roomSalon"></span><small>4 m</small></button>
+            <button type="button" data-row="7"><span data-i18n="roomStage"></span><small>7 m</small></button>
+          </div>
+          <div class="slider">
+            <input type="range" id="firstRow" min="1.5" max="10" step="0.5" aria-labelledby="roomTitle">
+            <output id="firstRowVal"></output>
+          </div>
+          <p class="help" data-i18n="roomHelp"></p>
+        </div>
+
+        <h2 data-i18n="background"></h2>
+        <div class="backgrounds" id="backgrounds"></div>
+
+        <details>
+          <summary data-i18n="fine"></summary>
+          <label class="field"><span data-i18n="font"></span>
+            <select id="font">
+              <option value="bold" data-i18n="fontBold"></option>
+              <option value="round" data-i18n="fontRound"></option>
+              <option value="typewriter" data-i18n="fontTypewriter"></option>
+            </select>
+          </label>
+          <label class="check only-dual"><input type="checkbox" id="uppercase"><span data-i18n="uppercase"></span></label>
+          <div id="sliders"></div>
+          <label class="check only-dual"><input type="checkbox" id="autoTune"><span data-i18n="autoTune"></span></label>
+          <button type="button" id="resetBtn" class="quiet" data-i18n="reset"></button>
+        </details>
+      </section>
+
+      <section class="s-print">
+        <h2 data-i18n="print"></h2>
+        <label class="field"><span data-i18n="second"></span>
+          <select id="second">
+            <option value="far" data-i18n="secondFar"></option>
+            <option value="near" data-i18n="secondNear"></option>
+            <option value="same" data-i18n="secondSame"></option>
+          </select>
+        </label>
+        <button type="button" class="primary" data-export="pdf" data-i18n="pdf"></button>
+        <p class="help" data-i18n="pdfHelp"></p>
+        <details>
+          <summary data-i18n="more"></summary>
+          <div class="stack">
+            <button type="button" data-export="png" data-i18n="png"></button>
+            <button type="button" data-export="a4png" data-i18n="a4png"></button>
+            <button type="button" data-export="test" data-i18n="testPdf"></button>
+          </div>
+        </details>
+      </section>
+
+      <section class="s-saved">
+        <h2 data-i18n="saved"></h2>
+        <div class="pair">
+          <button type="button" id="saveBtn" data-i18n="save"></button>
+          <button type="button" id="shareBtn" data-i18n="share"></button>
+        </div>
+        <ul id="savedList"></ul>
+        <p class="help" id="savedEmpty" data-i18n="empty"></p>
+        <details>
+          <summary data-i18n="transfer"></summary>
+          <textarea id="presetText" rows="4" spellcheck="false" data-i18n-label="transfer"></textarea>
+          <div class="pair">
+            <button type="button" id="exportPresetBtn" data-i18n="doExport"></button>
+            <button type="button" id="importPresetBtn" data-i18n="doImport"></button>
+          </div>
+        </details>
+      </section>
+    </div>
+
+    <div class="stage">
+      <section class="s-preview">
+        <div class="views">
+          <figure class="near">
+            <figcaption><b data-i18n="stageView"></b> <span id="nearDistance"></span></figcaption>
+            <canvas id="cardCanvas" width="1240" height="874" role="img" data-i18n-label="stageView"></canvas>
+          </figure>
+          <div class="side">
+            <figure class="far">
+              <figcaption><b data-i18n="audienceView"></b> <span id="farDistance"></span></figcaption>
+              <canvas id="farCanvas" width="620" height="437" role="img" data-i18n-label="audienceView"></canvas>
+            </figure>
+            <ul id="verdict" aria-live="polite"></ul>
+          </div>
+        </div>
+        <div class="distance">
+          <label for="distance" data-i18n="distance"></label>
+          <div class="zones only-dual" id="zones" aria-hidden="true"><span class="z-near"></span><span class="z-mix"></span><span class="z-far"></span></div>
+          <input type="range" id="distance" min="0" max="1000" step="1">
+        </div>
+        <p class="help" data-i18n="estimate"></p>
+      </section>
+
+      <section class="s-ideas only-dual">
+        <div class="ideas-head">
+          <div><h2 data-i18n="ideas"></h2><p class="help" data-i18n="ideasHelp"></p></div>
+          <button type="button" id="randomBtn" data-i18n="random"></button>
+        </div>
+        <div id="ideas"></div>
+      </section>
+
+      <section class="s-tips">
+        <details>
+          <summary data-i18n="tips"></summary>
+          <ul id="tips"></ul>
+        </details>
+        <p class="about"><span data-i18n="about"></span>
+          <a id="manualLink" target="_blank" rel="noopener" data-i18n="manual"></a>
+          <a href="https://www.paypal.com/paypalme/timholzhausen" target="_blank" rel="noopener" data-i18n="donate"></a>
+          <span>Version 3.0</span>
+        </p>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" role="status"></div>
+
+  <script src="jspdf.umd.min.js"></script>
+  <script src="qrcode.min.js"></script>
+  <script src="i18n.js"></script>
+  <script src="ideas.js"></script>
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
